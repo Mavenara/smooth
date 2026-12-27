@@ -161,11 +161,77 @@ fn language_name(id: u16) -> String {
     unsafe { windows::Win32::Globalization::LCIDToLocaleName(id as u32, Some(&mut name), 0) };
     text(&name)
 }
+/// Display name of a language locale (e.g. `English (United States)`).
+fn language_display(id: u16) -> String {
+    use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_SLOCALIZEDDISPLAYNAME};
+    let locale = language_name(id);
+    if locale.is_empty() {
+        return String::new();
+    }
+    let mut buf = [0u16; 128];
+    let n = unsafe { GetLocaleInfoEx(&HSTRING::from(locale.as_str()), LOCALE_SLOCALIZEDDISPLAYNAME, Some(&mut buf)) };
+    if n > 0 { text(&buf) } else { locale }
+}
+/// A keyboard layout installed in the current session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyboardLayout {
+    pub hkl: isize,
+    /// Short uppercase code shown on the bar, e.g. `EN` or `RU`.
+    pub code: String,
+    /// Full localized name shown in tooltips and the menu.
+    pub name: String,
+}
+impl KeyboardLayout {
+    fn from_hkl(hkl: HKL) -> Self {
+        let lang = hkl.0 as usize as u16;
+        let locale = language_name(lang);
+        let code = locale.split('-').next().filter(|s| !s.is_empty()).unwrap_or("?").to_uppercase();
+        let name = language_display(lang);
+        let name = if name.is_empty() { code.clone() } else { name };
+        KeyboardLayout { hkl: hkl.0 as isize, code, name }
+    }
+}
 /// The languages of the keyboards the user can switch between.
 pub fn typed_languages() -> Vec<String> {
-    let mut all = [windows::Win32::UI::Input::KeyboardAndMouse::HKL::default(); 32];
-    let n = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayoutList(Some(&mut all)) };
+    let mut all = [HKL::default(); 32];
+    let n = unsafe { GetKeyboardLayoutList(Some(&mut all)) };
     all.iter().take(n.max(0) as usize).map(|k| language_name(k.0 as usize as u16)).collect()
+}
+/// Installed keyboard layouts in session order.
+pub fn keyboard_layouts() -> Vec<KeyboardLayout> {
+    let mut all = [HKL::default(); 32];
+    let n = unsafe { GetKeyboardLayoutList(Some(&mut all)) };
+    all.iter().take(n.max(0) as usize).map(|k| KeyboardLayout::from_hkl(*k)).collect()
+}
+/// Resolves Store/UWP frame windows to the inner `CoreWindow` that owns input.
+fn input_window(h: isize) -> HWND {
+    let w = hwnd(h);
+    if h != 0 && crate::wins::class(w) == "ApplicationFrameWindow" {
+        if let Ok(c) = unsafe { FindWindowExW(Some(w), None, w!("Windows.UI.Core.CoreWindow"), None) } {
+            return c;
+        }
+    }
+    w
+}
+/// Current keyboard layout of `target` window (or the shell thread if `target` is 0).
+pub fn keyboard_layout(target: isize) -> KeyboardLayout {
+    let tid = if target != 0 {
+        unsafe { GetWindowThreadProcessId(input_window(target), None) }
+    } else {
+        0
+    };
+    let hkl = unsafe { GetKeyboardLayout(tid) };
+    KeyboardLayout::from_hkl(hkl)
+}
+/// Ask `target` window to switch to keyboard layout `hkl`.
+pub fn set_keyboard_layout(target: isize, hkl: isize) {
+    let w = input_window(target);
+    if w.0.is_null() {
+        return;
+    }
+    unsafe {
+        let _ = PostMessageW(Some(w), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(hkl));
+    }
 }
 pub fn system_look() -> SystemLook {
     const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";

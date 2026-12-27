@@ -39,6 +39,7 @@ pub enum Tick {
     Minute,
     Second,
     Stats,
+    Layout,
     /// Something the pill shows has run out.
     Pill,
     Windows,
@@ -339,6 +340,7 @@ impl App {
         }
         a.look();
         a.windows();
+        a.refresh_layouts();
         a.build()?;
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
         // in build would queue a strip helper per screen ahead of that request.
@@ -509,6 +511,12 @@ impl App {
         } else if !stats {
             self.cancel(Tick::Stats);
         }
+        let layout = bar && self.st.cfg.bar.order.contains(&Island::Keyboard);
+        if layout && !self.waiting(Tick::Layout) {
+            self.after(Tick::Layout, 200);
+        } else if !layout {
+            self.cancel(Tick::Layout);
+        }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
@@ -575,6 +583,12 @@ impl App {
                     },
                 };
                 let _ = self.to.stats.send(ask);
+            }
+            Tick::Layout => {
+                self.refresh_layout();
+                if self.visible && !self.game && self.st.cfg.bar.order.contains(&Island::Keyboard) && self.screens.iter().any(|s| s.side == Side::Here) {
+                    self.after(Tick::Layout, 200);
+                }
             }
             Tick::Pill => {
                 let now = Instant::now();
@@ -911,7 +925,21 @@ impl App {
             self.st.attention.remove(&h);
             self.dirty |= topic::APPS;
         }
+        self.refresh_layout();
         self.used.0 = self.st.owner.get(&h).cloned().unwrap_or_default();
+    }
+    pub fn refresh_layouts(&mut self) {
+        self.st.layouts = util::keyboard_layouts();
+        self.refresh_layout();
+    }
+    pub fn refresh_layout(&mut self) {
+        let fg = wins::foreground();
+        let target = if fg != 0 && !self.screens.iter().any(|s| s.input == fg) { fg } else { self.st.active };
+        let now = util::keyboard_layout(target);
+        if self.st.layout.as_ref() != Some(&now) {
+            self.st.layout = Some(now);
+            self.dirty |= topic::LAYOUT;
+        }
     }
 
     pub fn message(&mut self, m: Msg) {

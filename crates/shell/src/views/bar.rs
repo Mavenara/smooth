@@ -78,6 +78,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         // Without words on it, it says them when pointed at.
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
+            Island::Keyboard => st.layout.as_ref().map(|l| l.name.clone()),
             Island::ShowDesktop => Some(s.label.clone()),
             _ => None,
         };
@@ -102,6 +103,7 @@ fn detail(st: &State, i: Island) -> String {
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Keyboard => st.layout.as_ref().map_or(String::new(), |l| l.name.clone()),
         _ => String::new(),
     }
 }
@@ -139,6 +141,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Keyboard => Some((super::settings::island_name(i).into(), Act::Open(What::Menu(Menu::Keyboard)))),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray => None,
     }
@@ -267,6 +270,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
+        Island::Keyboard => {
+            let code = st.layout.as_ref().map_or("—", |l| l.code.as_str());
+            let w = (f.sh.measure(code, 13.0, 600, None).0.ceil() + 18.0).max(H);
+            return f.add(w, |ui, r| ui.center(code, r, 13.0, 600, c.text));
+        }
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);
@@ -777,6 +785,7 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let st = State::new(Default::default(), look);
         assert!(matches!(whole(&st, Island::ShowDesktop), Some((_, Act::ShowDesktop))));
+        assert!(matches!(whole(&st, Island::Keyboard), Some((_, Act::Open(What::Menu(Menu::Keyboard))))));
     }
 
     #[test]

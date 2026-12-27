@@ -44,6 +44,9 @@ impl App {
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
                     self.close(false);
                 }
+                if m == Menu::Keyboard {
+                    self.refresh_layouts();
+                }
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y)
             }
             // It must not take the keyboard from whatever the screenshot is for.
@@ -129,6 +132,20 @@ impl App {
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
+            Act::KeyboardLayout(hkl) => {
+                let target = if self.before != 0 && !self.screens.iter().any(|s| s.input == self.before) { self.before } else { self.st.active };
+                if let Some(l) = self.st.layouts.iter().find(|l| l.hkl == hkl).cloned() {
+                    self.st.layout = Some(l);
+                    self.dirty |= topic::LAYOUT;
+                }
+                if target != 0 && wins::exists(target) {
+                    if self.screens.iter().any(|s| s.input == wins::foreground()) {
+                        wins::activate(target);
+                    }
+                    util::set_keyboard_layout(target, hkl);
+                }
+                self.after(Tick::Layout, 60);
+            }
             Act::CloseWindow(h) => {
                 wins::close(h);
                 self.st.wins.retain(|x| x.hwnd != h);
