@@ -248,6 +248,21 @@ pub fn work_area(monitor: isize) -> Option<(i32, i32, i32, i32)> {
     })
 }
 
+/// Windows 11 may clamp a secondary monitor's `ABM_SETPOS` rect against the hidden
+/// `Shell_SecondaryTrayWnd` slot (e.g. `48px`), collapsing an equal-height strip into a
+/// zero-height rectangle that reserves no work area. Nudge the inner edge by 1px so it stays
+/// non-empty and reserves space on that monitor.
+fn retry_collapsed_rect(in_rc: RECT, out_rc: RECT, top: bool) -> Option<RECT> {
+    if out_rc.bottom > out_rc.top || in_rc.bottom <= in_rc.top {
+        return None;
+    }
+    Some(if top {
+        RECT { bottom: in_rc.bottom + 1, ..in_rc }
+    } else {
+        RECT { top: in_rc.top - 1, ..in_rc }
+    })
+}
+
 /// Reserves a strip along the screen edge, so maximised windows do not go under the bar.
 pub struct Strip {
     hwnd: isize,
@@ -271,6 +286,11 @@ impl Strip {
             d.rc = rc;
             // No ABM_QUERYPOS: the bar's place is fixed, only the reservation matters.
             unsafe { SHAppBarMessage(ABM_SETPOS, &mut d) };
+            if let Some(retry) = retry_collapsed_rect(rc, d.rc, top) {
+                d.uEdge = edge;
+                d.rc = retry;
+                unsafe { SHAppBarMessage(ABM_SETPOS, &mut d) };
+            }
         });
     }
 }
@@ -329,6 +349,19 @@ mod tests {
         assert!(!strip_uncovered((-1920, 180, 0, 1320), &m, true, 60));
         assert!(!strip_uncovered((-1920, 220, 0, 1320), &m, true, 60));
         assert!(!strip_uncovered((-1920, 120, 0, 1320), &m, false, 0));
+    }
+    #[test]
+    fn collapsed_appbar_rect_retries_with_one_extra_pixel() {
+        let bottom_in = RECT { left: 1920, top: 1501, right: 3840, bottom: 1549 };
+        let bottom_collapsed = RECT { left: 1920, top: 1501, right: 3840, bottom: 1501 };
+        let bottom_ok = RECT { left: 1920, top: 1501, right: 3840, bottom: 1549 };
+        assert_eq!(retry_collapsed_rect(bottom_in, bottom_ok, false), None);
+        assert_eq!(retry_collapsed_rect(bottom_in, bottom_collapsed, false), Some(RECT { left: 1920, top: 1500, right: 3840, bottom: 1549 }));
+
+        let top_in = RECT { left: 1920, top: 469, right: 3840, bottom: 517 };
+        let top_collapsed = RECT { left: 1920, top: 517, right: 3840, bottom: 517 };
+        assert_eq!(retry_collapsed_rect(top_in, top_collapsed, true), Some(RECT { left: 1920, top: 469, right: 3840, bottom: 518 }));
+        assert_eq!(retry_collapsed_rect(RECT::default(), RECT::default(), false), None);
     }
     #[test]
     #[ignore = "opens a window of Windows for a moment"]
