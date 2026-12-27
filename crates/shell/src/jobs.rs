@@ -386,6 +386,8 @@ pub struct Found {
     pub t3: Option<usize>,
     /// The Claude app writes its limits down here.
     pub claude: bool,
+    /// The Antigravity CLI (`agy`) is available on this PC.
+    pub antigravity: bool,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
 }
@@ -426,9 +428,14 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), claude, own: vec![] };
+        let agy = find_agy();
+        let antigravity_found = agy.is_some();
+        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), claude, antigravity: antigravity_found, own: vec![] };
         if cfg.t3 {
             all.extend(t3);
+        }
+        if cfg.antigravity {
+            all.extend(agy.as_deref().and_then(antigravity));
         }
         for s in &cfg.sources {
             let own = match s.starts_with("https://") {
@@ -439,18 +446,91 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             all.extend(own);
         }
         all = usage::merge(all);
-        // Claude and Codex first, accounts of one service together.
+        // Claude, Codex and Antigravity first, accounts of one service together.
         let maker: Vec<String> = all.iter().map(|p| p.maker.clone()).collect();
         all.sort_by_key(|p| match p.id.as_str() {
             "claude" => 0,
             "codex" => 1,
-            _ => 2 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
+            "antigravity" => 2,
+            _ => 3 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
         });
         // A slow custom source may have kept this worker alive across an account switch.
         if home.as_ref().and_then(|p| age(&p.join("auth.json"))) == codex_since {
             link.send(Msg::Limits(all, found));
         }
     });
+}
+/// Look for the official Antigravity CLI (`agy`) on `PATH` and in standard user dirs.
+fn find_agy() -> Option<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    if let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
+        dirs.push(home.join(".local").join("bin"));
+        dirs.push(home.join(".gemini").join("antigravity").join("bin"));
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+        dirs.push(local.join("agy").join("bin"));
+        dirs.push(local.join("Microsoft").join("WinGet").join("Links"));
+        dirs.push(local.join("Programs").join("Antigravity").join("bin"));
+        if let Ok(pkgs) = std::fs::read_dir(local.join("Microsoft").join("WinGet").join("Packages")) {
+            for e in pkgs.flatten() {
+                if e.file_name().to_string_lossy().starts_with("Google.AntigravityCLI_") {
+                    dirs.push(e.path());
+                }
+            }
+        }
+    }
+    for d in dirs {
+        for name in ["agy.exe", "agy.cmd", "agy"] {
+            let p = d.join(name);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+/// Runs `agy usage --json` at most every five minutes, without a console window.
+fn antigravity(bin: &std::path::Path) -> Option<Plan> {
+    use std::io::Read;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+    static KEPT: Mutex<Option<(Instant, Option<Plan>)>> = Mutex::new(None);
+    if let Some((at, plan)) = KEPT.lock().unwrap().as_ref() {
+        if at.elapsed().as_secs() < 290 {
+            return plan.clone();
+        }
+    }
+    let mut child = Command::new(bin)
+        .args(["usage", "--json"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .spawn()
+        .ok()?;
+    let mut stdout = child.stdout.take()?;
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let mut buf = String::new();
+        let _ = stdout.read_to_string(&mut buf);
+        let _ = tx.send(buf);
+    });
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let ok = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st.success(),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+        }
+    };
+    let plan = ok.then(|| rx.recv_timeout(Duration::from_secs(2)).ok()).flatten().and_then(|s| usage::antigravity(&s, os::util::now()));
+    *KEPT.lock().unwrap() = Some((Instant::now(), plan.clone()));
+    plan
 }
 /// A page, asked for at most every five minutes.
 fn fetched(url: &str) -> String {
