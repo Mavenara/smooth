@@ -11,7 +11,7 @@ use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
 use smooth_core::{rect, Rect};
 
-pub const H: f32 = 40.0;
+pub const H: f32 = PILL_H;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 48.0;
 pub const APPS_PAD: f32 = 9.0;
@@ -56,11 +56,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
-    let h = match i {
-        Island::Pill => pill_height(st),
-        Island::Apps => PILL_H,
-        _ => H,
-    };
+    let h = if i == Island::Pill { pill_height(st) } else { H };
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
