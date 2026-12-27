@@ -17,6 +17,10 @@ macro_rules! choice {
 
 choice!(Edge { Bottom, Top });
 choice!(
+    /// Overall layout of the bar: floating glass islands (default) or a full-width Windows 11-style taskbar.
+    BarStyle { Islands, Taskbar }
+);
+choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
     AppsOn { Everywhere, MainAndOwn, Own }
@@ -183,6 +187,7 @@ pub struct Look {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
+    pub style: BarStyle,
     pub edge: Edge,
     pub order: Vec<Island>,
     pub all_screens: bool,
@@ -206,6 +211,8 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// Once the user edits tray pins inside Smooth, stop inheriting Windows' promoted tray icons.
+    pub tray_pins_custom: bool,
 }
 
 impl Bar {
@@ -339,6 +346,7 @@ impl Default for Bar {
     fn default() -> Self {
         use Island::*;
         Self {
+            style: BarStyle::Islands,
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
@@ -356,6 +364,7 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            tray_pins_custom: false,
         }
     }
 }
@@ -500,6 +509,8 @@ mod tests {
         c.bar.floating_panels = true;
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);
+        assert_eq!(c.bar.style, BarStyle::Islands);
+        c.bar.style = BarStyle::Taskbar;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 

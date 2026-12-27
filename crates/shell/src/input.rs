@@ -135,10 +135,11 @@ impl App {
                         let place = *place;
                         self.hide_tip();
                         self.feel(n, Slot::Bar(Island::Apps), place, None);
+                        let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |cx, s| s.page.hover(cx, None));
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.st.cfg.bar.style != smooth_core::config::BarStyle::Taskbar && self.shown.panel.is_none() => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
@@ -409,7 +410,7 @@ impl App {
     }
     /// A panel that has grown out of an island takes its place, but is not the bar.
     fn is_island(&self, n: usize, slot: Slot) -> bool {
-        matches!(slot, Slot::Bar(_)) && matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(_)))
+        matches!(slot, Slot::Bar(_)) && matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(_) | What::Taskbar))
     }
     /// The glass gives way a little under the finger.
     fn squeeze(&mut self, n: usize, slot: Slot, down: bool) {
@@ -986,7 +987,7 @@ impl App {
         if self.hover.is_some_and(|h| swapped.contains(&(h.0, h.1))) {
             self.hover = None;
         }
-        if std::mem::take(&mut self.focus_tray) && self.panel() == Some(&What::Quick(Quick::Main)) && self.shown.menu.is_none() {
+        if std::mem::take(&mut self.focus_tray) && matches!(self.panel(), Some(What::Quick(Quick::Main) | What::TrayOverflow)) && self.shown.menu.is_none() {
             if let Some((n, slot)) = self.front() {
                 let p = self.screens[n].surface(slot).and_then(|s| first_tray(s.page.order().into_iter().filter_map(|p| Some((p, &s.page.spot(p)?.act)))));
                 if let Some(p) = p {
@@ -1057,8 +1058,12 @@ impl App {
                 }
             }
             Key::Tray => {
-                self.open(What::Quick(Quick::Main), Some(self.here()), None);
-                // The icons only have places once Quick settings has been painted.
+                if self.st.cfg.bar.style == smooth_core::config::BarStyle::Taskbar {
+                    self.open(What::TrayOverflow, Some(self.here()), None);
+                } else {
+                    self.open(What::Quick(Quick::Main), Some(self.here()), None);
+                }
+                // The icons only have places once the panel has been painted.
                 self.focus_tray = true;
             }
             Key::App(n, new) => {

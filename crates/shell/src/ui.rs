@@ -139,8 +139,12 @@ pub enum Drawn {
     /// Name to take a letter from while there is no icon.
     Letter(String),
     Dot(Color),
+    /// Translucent background pill with border (e.g. active/alerting app tile on taskbar).
+    Tile(Color, Color, f32),
     /// The mark of Start.
     Mark,
+    /// Authentic Windows 11 blue 4-pane Start logo (used in Taskbar mode).
+    WinMark,
 }
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
@@ -148,7 +152,9 @@ impl PartialEq for Drawn {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
+            (Drawn::Tile(a1, a2, ar), Drawn::Tile(b1, b2, br)) => a1 == b1 && a2 == b2 && ar == br,
             (Drawn::Mark, Drawn::Mark) => true,
+            (Drawn::WinMark, Drawn::WinMark) => true,
             _ => false,
         }
     }
@@ -405,12 +411,36 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::Tile(fill, stroke, rad) => {
+            p.fill(r, *rad, *fill);
+            if stroke.a > 0.0 {
+                p.stroke(r, *rad, 1.0, *stroke);
+            }
+        }
         // Four drops around a point.
         Drawn::Mark => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
                 let s = r.h * 0.285;
                 let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
                 p.fill(q, s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) });
+            }
+        }
+        // Windows 11 Start logo: four crisp blue panes with a subtle diagonal sheen.
+        Drawn::WinMark => {
+            use smooth_core::color::rgb;
+            let gap = (r.h * 0.075).max(1.2);
+            let s = (r.h * 0.88 - gap) / 2.0;
+            let rad = (s * 0.1).max(0.6);
+            let x0 = r.cx() - s - gap / 2.0;
+            let y0 = r.cy() - s - gap / 2.0;
+            let panes = [
+                (0.0, 0.0, rgb(0x56c8ff), rgb(0x2ea5f7)),
+                (s + gap, 0.0, rgb(0x3ab3fc), rgb(0x1b8de8)),
+                (0.0, s + gap, rgb(0x2aa0f4), rgb(0x0d79d8)),
+                (s + gap, s + gap, rgb(0x198de8), rgb(0x0067c0)),
+            ];
+            for (dx, dy, top, bot) in panes {
+                p.fill_gradient(rect(x0 + dx, y0 + dy, s, s), rad, &[(0.0, top), (1.0, bot)], false);
             }
         }
     }

@@ -62,6 +62,66 @@ fn pin_key(r: &Request, by_guid: bool) -> String {
     format!("class:{}:{}", String::from_utf16_lossy(&name[..len as usize]), r.uid)
 }
 
+/// Parse a Windows registry GUID string like `{E7F88493-C157-161B-7219-8CEB44887D6C}` into the exact
+/// `pin_key` format produced by `u128::from_le_bytes` on the wire `GUID` struct.
+fn guid_pin_key(s: &str) -> Option<String> {
+    let clean = s.trim().trim_start_matches('{').trim_end_matches('}');
+    let mut parts = clean.split('-');
+    let d1 = u32::from_str_radix(parts.next()?, 16).ok()?;
+    let d2 = u16::from_str_radix(parts.next()?, 16).ok()?;
+    let d3 = u16::from_str_radix(parts.next()?, 16).ok()?;
+    let d4a = parts.next()?;
+    let d4b = parts.next()?;
+    if parts.next().is_some() || d4a.len() != 4 || d4b.len() != 12 {
+        return None;
+    }
+    let mut b = [0u8; 16];
+    b[0..4].copy_from_slice(&d1.to_le_bytes());
+    b[4..6].copy_from_slice(&d2.to_le_bytes());
+    b[6..8].copy_from_slice(&d3.to_le_bytes());
+    let d4 = format!("{d4a}{d4b}");
+    for i in 0..8 {
+        b[8 + i] = u8::from_str_radix(&d4[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(format!("guid:{:032x}", u128::from_le_bytes(b)))
+}
+
+/// Read the tray icons that Windows 11 pins directly onto the taskbar (`IsPromoted = 1`).
+pub fn promoted_pins() -> Vec<String> {
+    use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+    const ROOT: &str = r"Control Panel\NotifyIconSettings";
+    let mut out = Vec::new();
+    for name in crate::util::reg_keys(HKEY_CURRENT_USER, ROOT) {
+        let sub = format!(r"{ROOT}\{name}");
+        let promoted = crate::util::reg_bytes(HKEY_CURRENT_USER, &sub, "IsPromoted")
+            .and_then(|b| Some(u32::from_le_bytes(b.get(..4)?.try_into().ok()?)))
+            .unwrap_or(0);
+        if promoted != 1 {
+            continue;
+        }
+        let key = crate::util::reg_text(HKEY_CURRENT_USER, &sub, "IconGuid")
+            .and_then(|g| guid_pin_key(&g))
+            .or_else(|| {
+                let exe = crate::util::reg_text(HKEY_CURRENT_USER, &sub, "ExecutablePath")?;
+                let stem = crate::util::file_stem(&exe).to_lowercase();
+                if stem.is_empty() {
+                    return None;
+                }
+                let uid = crate::util::reg_bytes(HKEY_CURRENT_USER, &sub, "UID")
+                    .and_then(|b| Some(u32::from_le_bytes(b.get(..4)?.try_into().ok()?)))
+                    .unwrap_or(0);
+                Some(format!("app:{stem}:{uid}"))
+            });
+        if let Some(k) = key {
+            if !out.contains(&k) {
+                out.push(k);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Icons(Vec<Icon>),
@@ -697,6 +757,14 @@ mod tests {
         assert_eq!(whereabouts(&ask(1, 0, 0, 5)[..30], &i), None);
         assert_eq!(whereabouts(&[], &i), None);
     }
+    #[test]
+    fn guid_pin_key_matches_wire_order() {
+        let s = "{E7F88493-C157-161B-7219-8CEB44887D6C}";
+        let bytes: [u8; 16] = [0x93, 0x84, 0xf8, 0xe7, 0x57, 0xc1, 0x1b, 0x16, 0x72, 0x19, 0x8c, 0xeb, 0x44, 0x88, 0x7d, 0x6c];
+        assert_eq!(guid_pin_key(s).as_deref(), Some(format!("guid:{:032x}", u128::from_le_bytes(bytes)).as_str()));
+        assert_eq!(guid_pin_key("not-a-guid"), None);
+    }
+
     #[test]
     fn rubbish_is_refused() {
         assert_eq!(parse(&[]), None);

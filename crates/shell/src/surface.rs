@@ -460,21 +460,28 @@ impl Page {
                 Drawn::Dot(col) => {
                     if live.dot.is_none() {
                         let f = Frame::new(cx.gfx, (self.size.w * 4.0, self.size.h * 2.0), 0.0, *col)?;
-                        kids.InsertAtBottom(&f.visual)?;
+                        kids.InsertAtTop(&f.visual)?;
                         live.dot = Some(f);
                     }
                     let d = live.dot.as_ref().unwrap();
                     if live.sprite.draw != s.draw {
                         d.color(cx.gfx, *col)?;
                     }
-                    d.go(r, q, cx.motion.follow(), cx.motion.content_in())?;
+                    if self.held.as_deref() != s.key.strip_prefix("dot:") {
+                        d.go(r, q, cx.motion.follow(), cx.motion.content_in())?;
+                    }
                 }
                 _ => {
+                    let is_bg = matches!(s.draw, Drawn::Tile(..));
                     let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w;
                     if live.pic.is_none() {
                         let (holder, l) = (cx.gfx.compositor.CreateContainerVisual()?, cx.gfx.layer()?);
                         holder.Children()?.InsertAtTop(&l.visual)?;
-                        kids.InsertAtTop(&holder)?;
+                        if is_bg {
+                            kids.InsertAtBottom(&holder)?;
+                        } else {
+                            kids.InsertAtTop(&holder)?;
+                        }
                         live.pic = Some((holder, l));
                     }
                     let (holder, l) = live.pic.as_ref().unwrap();
@@ -491,19 +498,20 @@ impl Page {
                     }
                     if fresh {
                         // It stands on the edge of the screen; the mark turns around its middle.
-                        let ground = if s.draw == Drawn::Mark { r.h / 2.0 } else { self.ground(cx, r.h) };
+                        let ground = if matches!(s.draw, Drawn::Mark | Drawn::WinMark) { r.h / 2.0 } else { self.ground(cx, r.h) };
                         l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
                     }
                     if fresh && s.magnify {
                         holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
-                        if cx.st.cfg.bar.magnify && !cx.motion.reduced {
+                        if cx.st.cfg.bar.magnify && cx.st.cfg.bar.style != smooth_core::config::BarStyle::Taskbar && !cx.motion.reduced {
                             cx.lens.attach(&holder.cast()?, 92.0 * k, GROWTH)?;
                         }
                     }
-                    if self.held.as_deref() != Some(&s.key) {
+                    let held_key = s.key.strip_prefix("bg:").unwrap_or(&s.key);
+                    if self.held.as_deref() != Some(held_key) {
                         glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;
                     }
-                    if fresh && !first {
+                    if fresh && !first && !is_bg {
                         fade(holder, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                         scale(&l.visual, Some(0.35), 1.0, cx.motion.bounce(), Duration::ZERO)?;
                     }
@@ -528,10 +536,17 @@ impl Page {
         self.out.sprites = list;
         Ok(())
     }
-    /// Put a held sprite under the pointer.
+    /// Put a held sprite (together with its taskbar background pill and running indicator) under the pointer.
     pub fn carry(&self, key: &str, x: f32, k: f32) -> Result<()> {
-        if let Some((l, s)) = self.sprites.get(key).and_then(|l| Some((l.pic.as_ref()?, &l.sprite))) {
-            glide(&l.0, ((x - s.r.w / 2.0) * k).round(), (s.r.y * k).round(), None)?;
+        for name in [key.to_string(), format!("bg:{key}")] {
+            if let Some((l, s)) = self.sprites.get(&name).and_then(|l| Some((l.pic.as_ref()?, &l.sprite))) {
+                glide(&l.0, ((x - s.r.w / 2.0) * k).round(), (s.r.y * k).round(), None)?;
+            }
+        }
+        let dot_key = format!("dot:{key}");
+        if let Some((d, s)) = self.sprites.get(&dot_key).and_then(|l| Some((l.dot.as_ref()?, &l.sprite))) {
+            let r = px(rect(x - s.r.w / 2.0, s.r.y, s.r.w, s.r.h), k);
+            d.go(r, r.h / 2.0, None, Duration::ZERO)?;
         }
         Ok(())
     }
@@ -795,6 +810,9 @@ impl Surface {
         let glass = Glass::new(cx.gfx, overlay)?;
         if matches!(what, What::Menu(_)) {
             glass.over()?;
+        }
+        if matches!(what, What::Taskbar) {
+            glass.set_flat(cx.st.cfg.bar.edge == Edge::Bottom)?;
         }
         glass.style(style, &cx.st.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;

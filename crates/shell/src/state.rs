@@ -24,6 +24,10 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
     Island(Island),
+    /// Full-width Windows 11-style taskbar panel (optional alternative to islands).
+    Taskbar,
+    /// Overflow popup for unpinned notification-area icons (Windows 11-style chevron flyout).
+    TrayOverflow,
     Home,
     Start,
     Code,
@@ -195,6 +199,8 @@ pub enum Act {
     Agent(String),
     NoteDismiss(u32),
     NotesClear,
+    /// Open or toggle the home panel directly on the Notifications tab.
+    Notifications,
     CopyCode,
     Day(Date),
     Month,
@@ -217,6 +223,7 @@ pub enum Act {
     Plan(u128),
     Tray(usize),
     TrayMenu(usize),
+    TrayPin(String),
     Wallpaper(String),
     ScreenDay(i64),
     Url(String),
@@ -397,6 +404,8 @@ pub struct State {
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
+    /// Tray icons Windows 11 pins directly onto the taskbar (`IsPromoted = 1`).
+    pub windows_tray_pins: Vec<String>,
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
@@ -483,6 +492,7 @@ impl State {
             shot: None,
             volume_until: None,
             tray: vec![],
+            windows_tray_pins: vec![],
             weather: None,
             towns: vec![],
             events: vec![],
@@ -568,6 +578,15 @@ impl State {
     }
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)
+    }
+    /// Effective pinned tray icon keys.
+    /// In Taskbar mode, inherits Windows 11's promoted (`IsPromoted = 1`) tray icons until customised in Smooth.
+    pub fn active_tray_pins(&self) -> &[String] {
+        if !self.cfg.bar.tray_pins.is_empty() || self.cfg.bar.tray_pins_custom || self.cfg.bar.style != smooth_core::config::BarStyle::Taskbar {
+            &self.cfg.bar.tray_pins
+        } else {
+            &self.windows_tray_pins
+        }
     }
     /// Whether the bar of a screen leaves out what is on the others.
     fn own_only(&self, monitor: isize) -> bool {

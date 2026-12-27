@@ -106,6 +106,8 @@ pub struct Glass {
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
+    /// Single inner-edge divider line for a full-width docked taskbar (replaces 4-sided rim and shadow).
+    edge_line: RefCell<Option<SpriteVisual>>,
 }
 
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
@@ -181,7 +183,22 @@ impl Glass {
             lifted: Cell::new(0.0),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
+            edge_line: RefCell::new(None),
         })
+    }
+
+    /// Docked edge-to-edge bar: hide outer shadow and 4-sided rim, draw a single 1px hairline
+    /// along the inner edge facing the desktop. Call it before `style`.
+    pub fn set_flat(&self, bottom_edge: bool) -> Result<()> {
+        let v = self.gfx.compositor.CreateSpriteVisual()?;
+        let y_expr = if bottom_edge { "g.py - g.h * g.ay" } else { "g.py - g.h * g.ay + Max(g.h - 1, 0)" };
+        v.StartAnimation(h!("Offset"), &self.expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax, {y_expr}, 0)")))?)?;
+        v.StartAnimation(h!("Size"), &self.expr(h!("Vector2(g.w, 1)"))?)?;
+        self.shadow.SetIsVisible(false)?;
+        self.rim.SetIsVisible(false)?;
+        self.root.Children()?.InsertAtTop(&v)?;
+        self.edge_line.replace(Some(v));
+        Ok(())
     }
 
     /// For glass that lies on other glass. The live backdrop only knows what is behind the window, so
@@ -253,6 +270,10 @@ impl Glass {
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
         self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
+
+        if let Some(line) = &*self.edge_line.borrow() {
+            line.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.rim.alpha(p.rim.a * 0.85)))?)?;
+        }
 
         self.shadow.SetBrush(&s.shadow)?;
         let r = s.shadow_reach;

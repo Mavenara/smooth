@@ -1,9 +1,9 @@
 //! Where the islands of one screen go.
-use crate::state::State;
+use crate::state::{State, What};
 use crate::ui::Ctx;
-use crate::views::bar;
+use crate::views::{bar, taskbar};
 use smooth_compose::painter::Shared;
-use smooth_core::config::{Edge, Island};
+use smooth_core::config::{BarStyle, Edge, Island};
 use smooth_core::layout::{fit_apps, grow, row, Item, Placed};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
@@ -12,6 +12,15 @@ pub const GAP: f32 = 8.0;
 pub const MARGIN: f32 = 8.0;
 /// The strip kept free for the bar.
 pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
+
+/// Reserved strip height for the active bar style.
+pub fn strip(st: &State) -> f32 {
+    if st.cfg.bar.style == BarStyle::Taskbar {
+        taskbar::H
+    } else {
+        STRIP
+    }
+}
 
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
@@ -87,18 +96,39 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     rect(x, y, w, h)
 }
 
+/// Panel placement in Windows 11-style taskbar mode: Start hugs the left edge,
+/// Quick settings / Notification Center / Weather hug the right edge, and previews/overflow center above their anchor.
+pub fn taskbar_popover(st: &State, ctx: Ctx, what: &What, from: Rect, size: (f32, f32)) -> Rect {
+    let gap = 8.0;
+    let inset = taskbar::H + gap;
+    let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
+    let h = size.1.min((ctx.h - inset - MARGIN).max(1.0));
+    let x = match what {
+        What::Start => MARGIN,
+        What::Home | What::Quick(_) | What::Weather => (ctx.w - w - MARGIN).max(MARGIN),
+        _ => (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN)),
+    };
+    let y = if st.cfg.bar.edge == Edge::Bottom { ctx.h - inset - h } else { inset };
+    rect(x, y, w, h)
+}
+
 /// A panel of size `s` that floats next to `from`, away from the edge.
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
-    let bottom = ctx.h - MARGIN - bar::PILL_H;
-    let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap };
+    let (bottom, top) = if st.cfg.bar.style == BarStyle::Taskbar {
+        (ctx.h - taskbar::H, taskbar::H)
+    } else {
+        (ctx.h - MARGIN - bar::PILL_H + 3.0, MARGIN + bar::PILL_H - 3.0)
+    };
+    let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(bottom) - gap - s.1 } else { from.bottom().max(top) + gap };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
 /// A menu at a point: beside the pointer, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     let bottom = st.cfg.bar.edge == Edge::Bottom;
-    if if bottom { y > ctx.h - STRIP } else { y < STRIP } {
-        return above(st, ctx, rect(x, if bottom { ctx.h - STRIP } else { STRIP }, 0.0, 0.0), s, 4.0);
+    let band = strip(st);
+    if if bottom { y > ctx.h - band } else { y < band } {
+        return above(st, ctx, rect(x, if bottom { ctx.h - band } else { band }, 0.0, 0.0), s, 4.0);
     }
     let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y };
     rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)

@@ -88,6 +88,53 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "taskbar" => {
+            st.cfg.bar.style = smooth_core::config::BarStyle::Taskbar;
+            for (id, label) in [
+                ("Microsoft.Windows.Explorer", "Explorer"),
+                (r"C:\Windows\System32\notepad.exe", "Notepad"),
+                (r"C:\Windows\System32\Taskmgr.exe", "Task Manager"),
+                ("MSEdge", "Microsoft Edge"),
+                (r"C:\Windows\System32\SnippingTool.exe", "Snipping Tool"),
+                (r"C:\Windows\System32\mstsc.exe", "Remote Desktop"),
+            ] {
+                let Some(p) = crate::icons::load(id, None) else { continue };
+                let i = st.tray.len();
+                st.icons.borrow_mut().insert(format!("tray:{i}"), Some(Bitmap::new(p.w, p.h, p.bgra.clone())));
+                let mut icon = os::tray::Icon::default();
+                icon.tip = label.into();
+                icon.pin_key = id.into();
+                icon.image = Some(Arc::new(p));
+                st.tray.push(icon);
+                if matches!(i, 0 | 2) {
+                    st.cfg.bar.toggle_tray_pin(id);
+                }
+            }
+            st.code = None;
+            What::Taskbar
+        }
+        "tray-overflow" => {
+            st.cfg.bar.style = smooth_core::config::BarStyle::Taskbar;
+            for (id, label) in [
+                ("Microsoft.Windows.Explorer", "Explorer"),
+                (r"C:\Windows\System32\notepad.exe", "Notepad"),
+                (r"C:\Windows\System32\Taskmgr.exe", "Task Manager"),
+                ("MSEdge", "Microsoft Edge"),
+                (r"C:\Windows\System32\SnippingTool.exe", "Snipping Tool"),
+                (r"C:\Windows\System32\mstsc.exe", "Remote Desktop"),
+                (r"C:\Windows\System32\cmd.exe", "Command Prompt"),
+            ] {
+                let Some(p) = crate::icons::load(id, None) else { continue };
+                let i = st.tray.len();
+                st.icons.borrow_mut().insert(format!("tray:{i}"), Some(Bitmap::new(p.w, p.h, p.bgra.clone())));
+                let mut icon = os::tray::Icon::default();
+                icon.tip = label.into();
+                icon.pin_key = id.into();
+                icon.image = Some(Arc::new(p));
+                st.tray.push(icon);
+            }
+            What::TrayOverflow
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;
@@ -454,6 +501,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     let (w, h) = match list.first() {
         None => (1920.0, 130.0),
+        Some(What::Taskbar) => (1920.0, 120.0),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
             (s.0 + 80.0, s.1 + 80.0)
@@ -474,6 +522,12 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                     glass(p, st, r, views::radius(&what, r.h));
                     view(p, st, ctx, &what, r);
                 }
+            }
+            Some(What::Taskbar) => {
+                let r = rect(0.0, h - views::taskbar::H, w, views::taskbar::H);
+                p.fill_gradient(r, 0.0, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
+                p.fill(rect(r.x, r.y, r.w, 1.0), 0.0, st.pal.rim.alpha(st.pal.rim.a * 0.85));
+                view(p, st, ctx, &What::Taskbar, r);
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);

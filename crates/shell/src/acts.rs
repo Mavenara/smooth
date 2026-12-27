@@ -227,6 +227,20 @@ impl App {
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
             }
+            Act::Notifications => {
+                if self.is_open(&What::Home, at.monitor) && !self.soft {
+                    if self.st.tab != Tab::Notes {
+                        self.set_field(None);
+                        self.st.tab = Tab::Notes;
+                        self.open(What::Home, Some(at.monitor), Some(at.from));
+                    } else {
+                        self.close(true);
+                    }
+                } else {
+                    self.st.tab = Tab::Notes;
+                    self.open(What::Home, Some(at.monitor), Some(at.from));
+                }
+            }
             Act::CopyCode => {
                 if let Some(c) = self.st.code.clone() {
                     if self.copy(&c.digits) {
@@ -340,6 +354,20 @@ impl App {
                 self.tray_icon(i, at, if again { tray::Click::Double } else { tray::Click::Left });
             }
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
+            Act::TrayPin(key) => {
+                let seed = if self.st.cfg.bar.style == smooth_core::config::BarStyle::Taskbar && !self.st.cfg.bar.tray_pins_custom && self.st.cfg.bar.tray_pins.is_empty() {
+                    Some(self.st.windows_tray_pins.clone())
+                } else {
+                    None
+                };
+                self.set(|c| {
+                    if let Some(s) = seed {
+                        c.bar.tray_pins = s;
+                    }
+                    c.bar.tray_pins_custom = true;
+                    c.bar.toggle_tray_pin(&key);
+                });
+            }
 
             Act::Wallpaper(p) => util::thread("set wallpaper", move || {
                 wallpaper::set(&p);

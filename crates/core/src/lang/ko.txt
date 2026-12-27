@@ -553,3 +553,5 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Style = 스타일
+Show hidden icons = 숨겨진 아이콘 표시

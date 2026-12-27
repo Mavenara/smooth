@@ -346,6 +346,14 @@ pub fn long_date(d: crate::date::Date) -> String {
     let month = name(|c| &c.months, (d.m.max(1) as usize - 1) % 12);
     current().head().long_date.replace("{weekday}", weekday(d.weekday())).replace("{day}", &d.d.to_string()).replace("{month}", month)
 }
+/// Compact numeric date for the taskbar clock: `24.12.2026`, `12/24/2026` or `2026/12/24`.
+pub fn short_date(d: crate::date::Date) -> String {
+    match language_code() {
+        "en" => format!("{}/{}/{}", d.m, d.d, d.y),
+        "ja" | "zh-cn" | "zh-tw" | "ko" => format!("{}/{:02}/{:02}", d.y, d.m, d.d),
+        _ => format!("{:02}.{:02}.{}", d.d, d.m, d.y),
+    }
+}
 
 pub fn span(secs: i64) -> String {
     duration_units(crate::date::span(secs))
