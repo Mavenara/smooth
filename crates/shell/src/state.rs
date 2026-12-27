@@ -432,6 +432,8 @@ pub struct State {
     pub tab: Tab,
     pub day: Date,
     pub month: bool,
+    /// Module currently being dragged inside the right zone of the Windows 11-style taskbar (`island`, clamped center x in DIPs).
+    pub held_mod: Option<(Island, f32)>,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
@@ -518,6 +520,7 @@ impl State {
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,
+            held_mod: None,
             drafts: Default::default(),
             field: None,
             results: vec![],

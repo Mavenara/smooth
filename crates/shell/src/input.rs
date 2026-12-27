@@ -39,6 +39,8 @@ pub enum Grab {
     /// An app being moved along the bar.
     App(String, isize),
     Island(Island),
+    /// A right-zone module being reordered on the Windows 11-style taskbar (`island`, grab offset from center).
+    TaskbarModule(Island, f32),
     /// A window hanging on the pointer by its picture.
     Window,
 }
@@ -131,7 +133,19 @@ impl App {
                     return;
                 }
                 match (slot, drag.clone()) {
-                    (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
+                    (Slot::Bar(Island::Apps), Some(key)) if crate::views::taskbar::parse_mod(&key).is_some() => {
+                        if far > APP_DRAG {
+                            let island = crate::views::taskbar::parse_mod(&key).unwrap();
+                            let place = *place;
+                            let offset = self.screens[n].spot(Slot::Bar(Island::Apps), place).map_or(0.0, |(_, r)| r.cx() - px);
+                            self.hide_tip();
+                            self.feel(n, Slot::Bar(Island::Apps), place, None);
+                            let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |cx, s| s.page.hover(cx, None));
+                            self.grab = Grab::TaskbarModule(island, offset);
+                            self.drag_taskbar_module(n, x);
+                        }
+                    }
+                    (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG && crate::views::taskbar::parse_mod(&key).is_none() => {
                         let place = *place;
                         self.hide_tip();
                         self.feel(n, Slot::Bar(Island::Apps), place, None);
@@ -177,6 +191,7 @@ impl App {
                 let i = *i;
                 self.drag_island(n, i, x);
             }
+            Grab::TaskbarModule(..) => self.drag_taskbar_module(n, x),
             Grab::Window => {}
         }
     }
@@ -480,6 +495,10 @@ impl App {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::TaskbarModule(..) => {
+                self.st.held_mod = None;
+                self.dirty |= topic::VIEW;
+            }
             Grab::Window => self.drop_window(),
             _ => {}
         }
@@ -506,6 +525,10 @@ impl App {
             }
             Grab::Island(..) => {
                 self.shown.held = None;
+                self.dirty |= topic::VIEW;
+            }
+            Grab::TaskbarModule(..) => {
+                self.st.held_mod = None;
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => {
@@ -571,7 +594,13 @@ impl App {
         });
         // The others make room.
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
-        let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, p.r.cx() + s.rect.x))).collect();
+        let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| {
+            let k = p.drag.as_ref()?;
+            if crate::views::taskbar::parse_mod(k).is_some() {
+                return None;
+            }
+            Some((k.clone(), p.r.cx() + s.rect.x))
+        }).collect();
         let Some(from) = centres.iter().position(|c| c.0 == id) else { return };
         let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, x);
         if to != from {
@@ -599,6 +628,45 @@ impl App {
         order.retain(|o| *o != i);
         let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());
         order.insert(at, i);
+        if order != self.st.cfg.bar.order {
+            self.set(|c| c.bar.order = order);
+        }
+    }
+    fn drag_taskbar_module(&mut self, n: usize, x: f32) {
+        let Grab::TaskbarModule(island, offset) = self.grab else { return };
+        let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
+        let mods: Vec<(Island, Rect)> = s
+            .page
+            .out
+            .spots
+            .iter()
+            .filter_map(|p| {
+                let i = crate::views::taskbar::parse_mod(p.drag.as_deref()?)?;
+                Some((i, p.r.offset(s.rect.x, 0.0)))
+            })
+            .collect();
+        let Some(&(_, held_r)) = mods.iter().find(|(i, _)| *i == island) else { return };
+        let zone_left = mods.iter().map(|(_, r)| r.x).fold(f32::INFINITY, f32::min);
+        let zone_right = mods.iter().map(|(_, r)| r.right()).fold(f32::NEG_INFINITY, f32::max);
+        let target_cx = (x + offset).clamp(zone_left + held_r.w / 2.0, (zone_right - held_r.w / 2.0).max(zone_left + held_r.w / 2.0));
+        self.st.held_mod = Some((island, target_cx - s.rect.x));
+        self.dirty |= topic::VIEW;
+
+        let mut others: Vec<(Island, f32)> = mods.iter().filter(|(i, _)| *i != island).map(|(i, r)| (*i, r.cx())).collect();
+        others.sort_by(|a, b| a.1.total_cmp(&b.1));
+        if others.is_empty() {
+            return;
+        }
+        let next = others.iter().find(|(_, cx)| *cx > target_cx).map(|(i, _)| *i);
+        let last = others.last().map(|(i, _)| *i);
+        let mut order = self.st.cfg.bar.order.clone();
+        order.retain(|o| *o != island);
+        let at = match (next, last) {
+            (Some(k), _) => order.iter().position(|o| *o == k).unwrap_or(order.len()),
+            (None, Some(k)) => order.iter().position(|o| *o == k).map_or(order.len(), |idx| idx + 1),
+            (None, None) => order.len(),
+        };
+        order.insert(at, island);
         if order != self.st.cfg.bar.order {
             self.set(|c| c.bar.order = order);
         }

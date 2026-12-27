@@ -11,6 +11,28 @@ use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::i18n::{plural, short_date, span, tr};
 use smooth_core::{rect, Rect};
 
+/// Prefix for `Spot.drag` entries belonging to reorderable right-zone taskbar modules.
+pub const MOD_PREFIX: &str = "mod:";
+
+pub fn mod_key(i: Island) -> String {
+    format!("{MOD_PREFIX}{i:?}")
+}
+
+pub fn parse_mod(k: &str) -> Option<Island> {
+    match k.strip_prefix(MOD_PREFIX)? {
+        "Memory" => Some(Island::Memory),
+        "Cpu" => Some(Island::Cpu),
+        "Disk" => Some(Island::Disk),
+        "Network" => Some(Island::Network),
+        "Ai" => Some(Island::Ai),
+        "Github" => Some(Island::Github),
+        "ScreenTime" => Some(Island::ScreenTime),
+        "Wallpaper" => Some(Island::Wallpaper),
+        "Pill" => Some(Island::Pill),
+        _ => None,
+    }
+}
+
 /// Standard Windows 11 taskbar height in DIPs.
 pub const H: f32 = 48.0;
 const BTN_H: f32 = 40.0;
@@ -362,11 +384,19 @@ pub fn draw(ui: &mut Ui) {
         }
     }
 
-    // ── Optional enabled islands (Memory, CPU, Disk, Network, AI, GitHub, Screen time, Wallpaper)
+    // ── Optional reorderable right-zone modules (Memory, CPU, Disk, Network, AI, GitHub, Screen time, Wallpaper, ongoing Media/Timer pill)
+    let pill_is_ongoing = matches!(st.pill(), Pill::Media | Pill::Timer);
     let mut widget_room = (rx - ax - reserve_chip - 10.0).max(0.0);
     let mut chips: Vec<(Island, f32)> = Vec::new();
-    for i in extra_islands(st) {
-        let cw = island_chip_width(st, sh, day, i);
+    for i in zone_islands(st, pill_is_ongoing) {
+        let cw = if i == Island::Pill {
+            status_chip_width(st, sh, widget_room.max(0.0))
+        } else {
+            island_chip_width(st, sh, day, i)
+        };
+        if cw <= 0.0 {
+            continue;
+        }
         let need = cw + if chips.is_empty() { 8.0 } else { 4.0 };
         if widget_room >= need {
             widget_room -= need;
@@ -378,28 +408,53 @@ pub fn draw(ui: &mut Ui) {
         // Subtle separator between optional widgets and weather/tray.
         ui.p.fill(rect(rx - 2.0, BTN_Y + 10.0, 1.0, BTN_H - 20.0), 0.0, c.line);
         rx -= 6.0;
-        let mut wx = rx - total_w;
+        let zone_right = rx;
+        let zone_left = zone_right - total_w;
+        let mut wx = zone_left;
+        let mut held_draw: Option<(Island, Rect)> = None;
         for (i, cw) in chips {
-            draw_island_chip(ui, day, i, rect(wx, BTN_Y, cw, BTN_H));
+            let slot_r = rect(wx, BTN_Y, cw, BTN_H);
+            if let Some((held_i, target_cx)) = st.held_mod.filter(|(h, _)| *h == i) {
+                let x = (target_cx - cw / 2.0).clamp(zone_left, (zone_right - cw).max(zone_left));
+                held_draw = Some((held_i, rect(x, BTN_Y, cw, BTN_H)));
+            } else if i == Island::Pill {
+                draw_ongoing_pill(ui, slot_r, false);
+            } else {
+                draw_island_chip(ui, day, i, slot_r, false);
+            }
             wx += cw + 4.0;
+        }
+        if let Some((held_i, held_r)) = held_draw {
+            if held_i == Island::Pill {
+                draw_ongoing_pill(ui, held_r, true);
+            } else {
+                draw_island_chip(ui, day, held_i, held_r, true);
+            }
         }
         rx -= total_w + 4.0;
     }
 
-    // ── Optional compact inline status chip (volume / code / timer / toast / shot / media)
-    let room = (rx - ax - 10.0).max(0.0);
-    if room >= 120.0 {
-        draw_status_chip(ui, rx, room);
+    // ── Transient inline status chip (volume / code / toast / shot)
+    if pill_is_transient {
+        let room = (rx - ax - 10.0).max(0.0);
+        if room >= 120.0 {
+            draw_status_chip(ui, rx, room);
+        }
     }
 }
 
-fn extra_islands(st: &State) -> impl Iterator<Item = Island> + '_ {
-    st.cfg.bar.order.iter().copied().filter(|i| {
+fn zone_islands(st: &State, include_pill: bool) -> impl Iterator<Item = Island> + '_ {
+    st.cfg.bar.order.iter().copied().filter(move |i| {
         matches!(
             i,
             Island::Memory | Island::Cpu | Island::Disk | Island::Network | Island::Ai | Island::Github | Island::ScreenTime | Island::Wallpaper
-        )
+        ) || (include_pill && *i == Island::Pill)
     })
+}
+
+#[cfg(test)]
+fn extra_islands(st: &State) -> impl Iterator<Item = Island> + '_ {
+    zone_islands(st, false)
 }
 
 fn sized_w(sh: &Shared, s: &str, like: &str, size: f32, weight: u16) -> f32 {
@@ -471,13 +526,26 @@ fn island_chip_width(st: &State, sh: &Shared, day: Date, i: Island) -> f32 {
     w.ceil()
 }
 
-fn draw_island_chip(ui: &mut Ui, day: Date, i: Island, r: Rect) {
+fn held_fill(c: &smooth_core::color::Palette) -> Color {
+    if c.dark {
+        c.solid.mix(Color::WHITE, 0.08).alpha(0.92)
+    } else {
+        c.solid.alpha(0.94)
+    }
+}
+
+fn draw_island_chip(ui: &mut Ui, day: Date, i: Island, r: Rect, held: bool) {
     let (st, c) = (ui.st, ui.c);
     let sh = ui.p.shared();
+    if held {
+        ui.p.fill(r, BTN_R, held_fill(&c));
+        ui.p.stroke(r, BTN_R, 1.0, c.accent.alpha(0.55));
+    }
     let name = super::settings::island_name(i);
     let s = ui.spot(r, name, BTN_R, Act::Toggle(What::Widget(i)));
     s.alt = Act::Open(What::Menu(Menu::Bar));
     s.detail = detail(st, i);
+    s.drag = Some(mod_key(i));
     if i == Island::Ai && st.cfg.ai.detail == Detail::Rings && !s.detail.is_empty() {
         s.tip = Some(s.detail.clone());
     }
@@ -664,11 +732,56 @@ fn status_chip_width(st: &State, sh: &Shared, room: f32) -> f32 {
     }
 }
 
+fn draw_ongoing_pill(ui: &mut Ui, slot_r: Rect, held: bool) {
+    let (st, c) = (ui.st, ui.c);
+    let sh = ui.p.shared();
+    let r = slot_r.inset(0.0, 3.0);
+    let fill = if held { held_fill(&c) } else { c.card };
+    match st.pill() {
+        Pill::Timer => {
+            let Some(t) = &st.timer else { return };
+            let left = t.left().as_secs_f32();
+            let txt = countdown(left.ceil() as i64);
+            let tw = sh.measure(&txt, 12.5, 600, None).0.max(sh.measure(&countdown(t.total), 12.5, 600, None).0).ceil() + 2.0;
+            ui.p.fill(r, BTN_R, fill);
+            if held {
+                ui.p.stroke(r, BTN_R, 1.0, c.accent.alpha(0.55));
+            }
+            ui.spot(r, tr("Home"), BTN_R, Act::Toggle(What::Home)).drag = Some(mod_key(Island::Pill));
+            let ring_r = rect(r.x + 8.0, r.y, 20.0, r.h);
+            ui.p.ring(ring_r.cx(), ring_r.cy(), 8.5, 2.2, left / t.total.max(1) as f32, c.accent, c.track);
+            ui.text(&txt, rect(ring_r.right() + 6.0, r.y, tw, r.h), 12.5, 600, c.text);
+            let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
+            ui.icon_button(rect(r.right() - 28.0, r.y + 4.0, 24.0, r.h - 8.0), gl, l, Act::TimerPause);
+        }
+        Pill::Media => {
+            let Some(t) = &st.track else { return };
+            ui.p.fill(r, BTN_R, fill);
+            if held {
+                ui.p.stroke(r, BTN_R, 1.0, c.accent.alpha(0.55));
+            }
+            let s = ui.spot(r, &format!("{} – {}", t.title, t.artist), BTN_R, Act::Toggle(What::Home));
+            s.alt = Act::Open(What::Menu(Menu::Bar));
+            s.drag = Some(mod_key(Island::Pill));
+            let cover_r = rect(r.x + 5.0, r.cy() - 12.0, 24.0, 24.0);
+            match &st.cover {
+                Some(k) => ui.p.image(&k.1, cover_r, 5.0, 1.0),
+                None => ui.picture(&IconRef::App(t.app.clone()), cover_r),
+            }
+            let text_w = (r.w - 40.0 - 30.0).max(20.0);
+            let style = Ui::style(12.0, 600, c.text, Align::Left);
+            ui.p.text(&t.title, rect(cover_r.right() + 8.0, r.y, text_w, r.h), style);
+            ui.out.wave = Some((rect(r.right() - 28.0, r.cy() - 8.0, 20.0, 16.0), music_color(st)));
+        }
+        _ => {}
+    }
+}
+
 fn draw_status_chip(ui: &mut Ui, right_x: f32, room: f32) {
     let (st, c) = (ui.st, ui.c);
     let sh = ui.p.shared();
     match st.pill() {
-        Pill::Idle | Pill::Next(..) | Pill::Agents => {}
+        Pill::Idle | Pill::Next(..) | Pill::Agents | Pill::Timer | Pill::Media => {}
         Pill::Volume => {
             let v = if st.sound.muted { 0.0 } else { st.sound.volume };
             let pct = percent(v);
@@ -703,45 +816,6 @@ fn draw_status_chip(ui: &mut Ui, right_x: f32, room: f32) {
             ui.p.icon(g::KEY, rect(r.x + 10.0, r.y, 14.0, r.h), 13.0, c.dim);
             ui.text(&txt, rect(r.x + 30.0, r.y, tw + 2.0, r.h), 13.0, 600, c.text);
             ui.p.icon(if k.copied { g::CHECK } else { g::COPY }, rect(r.right() - 24.0, r.y, 14.0, r.h), 13.0, if k.copied { c.good } else { c.dim });
-        }
-        Pill::Timer => {
-            let Some(t) = &st.timer else { return };
-            let left = t.left().as_secs_f32();
-            let txt = countdown(left.ceil() as i64);
-            let tw = sh.measure(&txt, 12.5, 600, None).0.max(sh.measure(&countdown(t.total), 12.5, 600, None).0).ceil() + 2.0;
-            let w = 8.0 + 22.0 + 6.0 + tw + 6.0 + 26.0 + 4.0;
-            if w > room {
-                return;
-            }
-            let r = rect(right_x - w, BTN_Y + 3.0, w, BTN_H - 6.0);
-            ui.p.fill(r, BTN_R, c.card);
-            ui.spot(r, tr("Home"), BTN_R, Act::Toggle(What::Home));
-            let ring_r = rect(r.x + 8.0, r.y, 20.0, r.h);
-            ui.p.ring(ring_r.cx(), ring_r.cy(), 8.5, 2.2, left / t.total.max(1) as f32, c.accent, c.track);
-            ui.text(&txt, rect(ring_r.right() + 6.0, r.y, tw, r.h), 12.5, 600, c.text);
-            let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
-            ui.icon_button(rect(r.right() - 28.0, r.y + 4.0, 24.0, r.h - 8.0), gl, l, Act::TimerPause);
-        }
-        Pill::Media => {
-            let Some(t) = &st.track else { return };
-            let tw = sh.measure(&t.title, 12.0, 600, None).0.ceil().clamp(40.0, 150.0);
-            let w = (6.0 + 26.0 + 8.0 + tw + 10.0 + 22.0 + 10.0).min(room);
-            if w < 120.0 {
-                return;
-            }
-            let r = rect(right_x - w, BTN_Y + 3.0, w, BTN_H - 6.0);
-            ui.p.fill(r, BTN_R, c.card);
-            let s = ui.spot(r, &format!("{} – {}", t.title, t.artist), BTN_R, Act::Toggle(What::Home));
-            s.alt = Act::Open(What::Menu(Menu::Bar));
-            let cover_r = rect(r.x + 5.0, r.cy() - 12.0, 24.0, 24.0);
-            match &st.cover {
-                Some(k) => ui.p.image(&k.1, cover_r, 5.0, 1.0),
-                None => ui.picture(&IconRef::App(t.app.clone()), cover_r),
-            }
-            let text_w = (r.w - 40.0 - 30.0).max(20.0);
-            let style = Ui::style(12.0, 600, c.text, Align::Left);
-            ui.p.text(&t.title, rect(cover_r.right() + 8.0, r.y, text_w, r.h), style);
-            ui.out.wave = Some((rect(r.right() - 28.0, r.cy() - 8.0, 20.0, 16.0), music_color(st)));
         }
         Pill::Toast => {
             let Some(Toast { note: n, to, .. }) = &st.toast else { return };
@@ -856,5 +930,26 @@ mod tests {
         ];
         let got: Vec<Island> = extra_islands(&st).collect();
         assert_eq!(got, vec![Island::Memory, Island::Cpu, Island::Disk, Island::Network]);
+        let with_pill: Vec<Island> = zone_islands(&st, true).collect();
+        assert_eq!(with_pill, vec![Island::Pill, Island::Memory, Island::Cpu, Island::Disk, Island::Network]);
+    }
+
+    #[test]
+    fn mod_key_roundtrips_for_right_zone_modules() {
+        for i in [
+            Island::Memory,
+            Island::Cpu,
+            Island::Disk,
+            Island::Network,
+            Island::Ai,
+            Island::Github,
+            Island::ScreenTime,
+            Island::Wallpaper,
+            Island::Pill,
+        ] {
+            assert_eq!(parse_mod(&mod_key(i)), Some(i));
+        }
+        assert_eq!(parse_mod("MSEdge"), None);
+        assert_eq!(parse_mod("mod:Apps"), None);
     }
 }

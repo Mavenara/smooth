@@ -83,7 +83,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Keyboard) => LAYOUT,
         What::Island(I::ShowDesktop) => 0,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
-        What::Taskbar => APPS | ICONS | CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY | TRAY | NOTES | PILL | MEDIA | TIMER | LISTS | LAYOUT | STATS | LIMITS | GITHUB | SCREEN | WALL,
+        What::Taskbar => APPS | ICONS | CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY | TRAY | NOTES | PILL | MEDIA | TIMER | LISTS | LAYOUT | STATS | LIMITS | GITHUB | SCREEN | WALL | VIEW,
         What::TrayOverflow => TRAY | ICONS,
         What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
         What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
