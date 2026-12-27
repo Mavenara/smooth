@@ -72,6 +72,8 @@ pub enum Menu {
     Power,
     /// The languages to choose from.
     Language,
+    /// Installed keyboard layouts.
+    Keyboard,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
@@ -176,6 +178,7 @@ pub enum Act {
     EndProcess(u32),
     Window(isize),
     ShowDesktop,
+    KeyboardLayout(isize),
     CloseWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),
@@ -389,6 +392,8 @@ pub struct State {
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
+    pub layout: Option<os::util::KeyboardLayout>,
+    pub layouts: Vec<os::util::KeyboardLayout>,
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
@@ -481,6 +486,8 @@ impl State {
             mode: None,
             plans: vec![],
             in_use: Default::default(),
+            layout: None,
+            layouts: vec![],
             stats: Default::default(),
             cpu: Default::default(),
             traffic: Default::default(),
