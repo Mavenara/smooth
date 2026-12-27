@@ -111,6 +111,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
             }
             st.code = None;
+            st.layouts = vec![
+                os::util::KeyboardLayout { hkl: 0x0409, code: "ENG".into(), name: "English (United States)".into() },
+                os::util::KeyboardLayout { hkl: 0x0419, code: "РУС".into(), name: "Русский".into() },
+            ];
+            st.layout = st.layouts.get(1).cloned();
             What::Taskbar
         }
         "tray-overflow" => {

@@ -115,6 +115,18 @@ fn clock_width(st: &State, sh: &Shared) -> f32 {
     (8.0 + tw.max(dw).ceil() + 8.0 + bell + 6.0).ceil()
 }
 
+fn show_layout(st: &State) -> bool {
+    st.layout.is_some() && (st.layouts.len() > 1 || st.cfg.bar.order.contains(&smooth_core::config::Island::Keyboard))
+}
+
+fn layout_width(st: &State, sh: &Shared) -> f32 {
+    if !show_layout(st) {
+        return 0.0;
+    }
+    let code = st.layout.as_ref().map_or("", |l| l.code.as_str());
+    (sh.measure(code, 12.0, 600, None).0.ceil() + 14.0).max(34.0)
+}
+
 fn weather_width(st: &State, sh: &Shared) -> f32 {
     let Some(w) = &st.weather else { return 0.0 };
     let t = degrees(st, w.temp);
@@ -126,7 +138,9 @@ fn weather_width(st: &State, sh: &Shared) -> f32 {
 pub fn fit_apps(st: &State, sh: &Shared, ctx: Ctx) -> usize {
     let (on_bar, overflow) = split_tray(st, max_tray_width(ctx.w));
     let tray_w = on_bar.len() as f32 * TRAY_SLOT + if overflow.is_empty() { 0.0 } else { CHEVRON_W };
-    let right_w = DESKTOP_W + 4.0 + clock_width(st, sh) + 2.0 + quick_width(st, sh) + 2.0 + tray_w + 8.0;
+    let lw = layout_width(st, sh);
+    let layout_gap = if lw > 0.0 { lw + 2.0 } else { 0.0 };
+    let right_w = DESKTOP_W + 4.0 + clock_width(st, sh) + 2.0 + quick_width(st, sh) + 2.0 + layout_gap + tray_w + 8.0;
     let left_start = PAD_X + START_W + 4.0;
     let room = (ctx.w - left_start - right_w).max(0.0);
     let count = st.tasks_on(ctx.monitor).len();
@@ -220,6 +234,19 @@ pub fn draw(ui: &mut Ui) {
         ui.text(&pct, rect(qx, quick_r.y, pw, BTN_H), 12.0, 400, c.dim);
     }
     rx -= 2.0;
+
+    // 3b. Keyboard layout indicator (Windows 11 spot: between tray and Quick settings)
+    if show_layout(st) {
+        let l = st.layout.as_ref().unwrap();
+        let lw = layout_width(st, sh);
+        rx -= lw;
+        let lr = rect(rx, BTN_Y, lw, BTN_H);
+        let s = ui.spot(lr, tr("Keyboard layout"), BTN_R, Act::Open(What::Menu(Menu::Keyboard)));
+        s.detail = l.name.clone();
+        s.tip = Some(l.name.clone());
+        ui.center(&l.code, lr, 12.0, 600, c.text);
+        rx -= 2.0;
+    }
 
     // 4. Windows-style System Tray: pinned icons + overflow chevron
     let (on_bar, overflow) = split_tray(st, max_tray_width(ctx.w));

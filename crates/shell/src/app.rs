@@ -512,7 +512,7 @@ impl App {
         } else if !stats {
             self.cancel(Tick::Stats);
         }
-        let layout = bar && self.st.cfg.bar.order.contains(&Island::Keyboard);
+        let layout = bar && (self.st.cfg.bar.style == BarStyle::Taskbar || self.st.cfg.bar.order.contains(&Island::Keyboard));
         if layout && !self.waiting(Tick::Layout) {
             self.after(Tick::Layout, 200);
         } else if !layout {
@@ -587,7 +587,7 @@ impl App {
             }
             Tick::Layout => {
                 self.refresh_layout();
-                if self.visible && !self.game && self.st.cfg.bar.order.contains(&Island::Keyboard) && self.screens.iter().any(|s| s.side == Side::Here) {
+                if self.visible && !self.game && (self.st.cfg.bar.style == BarStyle::Taskbar || self.st.cfg.bar.order.contains(&Island::Keyboard)) && self.screens.iter().any(|s| s.side == Side::Here) {
                     self.after(Tick::Layout, 200);
                 }
             }
