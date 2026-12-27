@@ -405,12 +405,19 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
-        // Four drops around a point.
+        // Classic four-pane Start icon.
         Drawn::Mark => {
+            let s = (r.h * 0.38).round().max(4.0);
+            let gap = (r.h * 0.075).round().max(1.5);
+            let q_rad = (s * 0.12).max(1.0);
+            let top = smooth_core::color::rgb(0x4cc2ff);
+            let mid = smooth_core::color::rgb(0x1f9cf0);
+            let bot = smooth_core::color::rgb(0x0078d4);
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let s = r.h * 0.285;
-                let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
-                p.fill(q, s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) });
+                let x = r.cx() + if dx < 0.0 { -s - gap / 2.0 } else { gap / 2.0 };
+                let y = r.cy() + if dy < 0.0 { -s - gap / 2.0 } else { gap / 2.0 };
+                let (c0, c1) = if dy < 0.0 { (top, mid) } else { (mid, bot) };
+                p.fill_gradient(rect(x, y, s, s), q_rad, &[(0.0, c0), (1.0, c1)], false);
             }
         }
     }
