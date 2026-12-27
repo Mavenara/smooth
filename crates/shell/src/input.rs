@@ -607,8 +607,24 @@ impl App {
     fn wheel(&mut self, h: isize, delta: i32, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
-        let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
-        let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
+        let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
+        let bar = match self.screens[n].surface(slot).map(|s| &s.what) {
+            Some(What::Island(Island::Pill | Island::Status)) => true,
+            Some(What::Taskbar) => match place.and_then(|p| self.screens[n].spot(slot, p)) {
+                None => true,
+                Some((s, _)) => matches!(
+                    s.act,
+                    Act::Toggle(What::Quick(Quick::Main) | What::Weather | What::Home)
+                        | Act::Notifications
+                        | Act::CopyCode
+                        | Act::TimerPause
+                        | Act::Open(What::Shot)
+                        | Act::NoteOpen(_)
+                        | Act::Agent(_)
+                ),
+            },
+            _ => false,
+        };
         if bar {
             // Fine wheels send many small steps.
             self.turned += delta;

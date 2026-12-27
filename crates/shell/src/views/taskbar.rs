@@ -1,14 +1,14 @@
 //! Windows 11-style full-width taskbar and its tray overflow popup.
-use super::bar::{battery_glyph, degrees, music_color, net_glyph, percent, sky_glyph, spaced, volume_glyph};
+use super::bar::{battery_glyph, degrees, detail, level_color, load_color, load_track, music_color, net_glyph, on_bar, percent, sky_glyph, spaced, speed, volume_glyph};
 use super::quick::{tray_available, tray_label};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::color::Color;
-use smooth_core::config::Edge;
+use smooth_core::config::{Detail, DiskShows, Edge, Island};
 use smooth_core::date::{countdown, minutes, Date};
-use smooth_core::i18n::{plural, short_date, tr};
+use smooth_core::i18n::{plural, short_date, span, tr};
 use smooth_core::{rect, Rect};
 
 /// Standard Windows 11 taskbar height in DIPs.
@@ -326,7 +326,24 @@ pub fn draw(ui: &mut Ui) {
     }
 
     // ── Optional compact weather chip (right side, before tray) ────────
-    let spare = (rx - ax).max(0.0);
+    // Transient alerts/feedback (volume, login code, toast, screenshot) always reserve room
+    // first so they never get crowded out by passive system-stats widgets.
+    let pill_is_transient = matches!(st.pill(), Pill::Volume | Pill::Code | Pill::Toast | Pill::Shot);
+    let mut reserve_chip = if pill_is_transient {
+        let max_room = (rx - ax - 10.0).max(0.0);
+        if max_room >= 120.0 {
+            status_chip_width(st, sh, max_room)
+        } else {
+            0.0
+        }
+    } else {
+        0.0
+    };
+    if reserve_chip > 0.0 {
+        reserve_chip += 6.0;
+    }
+
+    let spare = (rx - ax - reserve_chip).max(0.0);
     if st.weather.is_some() {
         let ww = weather_width(st, sh);
         if spare >= ww + 8.0 {
@@ -345,10 +362,305 @@ pub fn draw(ui: &mut Ui) {
         }
     }
 
+    // ── Optional enabled islands (Memory, CPU, Disk, Network, AI, GitHub, Screen time, Wallpaper)
+    let mut widget_room = (rx - ax - reserve_chip - 10.0).max(0.0);
+    let mut chips: Vec<(Island, f32)> = Vec::new();
+    for i in extra_islands(st) {
+        let cw = island_chip_width(st, sh, day, i);
+        let need = cw + if chips.is_empty() { 8.0 } else { 4.0 };
+        if widget_room >= need {
+            widget_room -= need;
+            chips.push((i, cw));
+        }
+    }
+    if !chips.is_empty() {
+        let total_w: f32 = chips.iter().map(|(_, w)| *w).sum::<f32>() + (chips.len() - 1) as f32 * 4.0;
+        // Subtle separator between optional widgets and weather/tray.
+        ui.p.fill(rect(rx - 2.0, BTN_Y + 10.0, 1.0, BTN_H - 20.0), 0.0, c.line);
+        rx -= 6.0;
+        let mut wx = rx - total_w;
+        for (i, cw) in chips {
+            draw_island_chip(ui, day, i, rect(wx, BTN_Y, cw, BTN_H));
+            wx += cw + 4.0;
+        }
+        rx -= total_w + 4.0;
+    }
+
     // ── Optional compact inline status chip (volume / code / timer / toast / shot / media)
     let room = (rx - ax - 10.0).max(0.0);
     if room >= 120.0 {
         draw_status_chip(ui, rx, room);
+    }
+}
+
+fn extra_islands(st: &State) -> impl Iterator<Item = Island> + '_ {
+    st.cfg.bar.order.iter().copied().filter(|i| {
+        matches!(
+            i,
+            Island::Memory | Island::Cpu | Island::Disk | Island::Network | Island::Ai | Island::Github | Island::ScreenTime | Island::Wallpaper
+        )
+    })
+}
+
+fn sized_w(sh: &Shared, s: &str, like: &str, size: f32, weight: u16) -> f32 {
+    sh.measure(s, size, weight, None).0.max(sh.measure(like, size, weight, None).0).ceil() + 1.0
+}
+
+fn island_chip_width(st: &State, sh: &Shared, day: Date, i: Island) -> f32 {
+    let w = match i {
+        Island::Memory => {
+            let s = &st.stats;
+            let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
+            8.0 + 20.0 + 6.0 + sized_w(sh, &percent(v), "88%", 12.0, 600) + 5.0 + sized_w(sh, &bytes(s.mem_used), &bytes(s.mem_total), 11.5, 400) + 8.0
+        }
+        Island::Cpu => {
+            8.0 + 15.0 + 5.0 + sized_w(sh, &percent(st.stats.cpu), "88%", 12.0, 600) + 6.0 + 40.0 + 8.0
+        }
+        Island::Disk => {
+            let d = st.stats.disks.first().cloned().unwrap_or_default();
+            match st.cfg.bar.disk {
+                DiskShows::Free => {
+                    8.0 + 20.0 + 6.0 + sh.measure(&bytes(d.free), 12.0, 600, None).0.ceil() + 1.0 + 4.0 + sh.measure(tr("free"), 11.5, 400, None).0.ceil() + 1.0 + 8.0
+                }
+                DiskShows::Activity => 8.0 + 20.0 + 6.0 + sized_w(sh, &percent(d.busy), "88%", 12.0, 600) + 8.0,
+            }
+        }
+        Island::Network => {
+            let down = sized_w(sh, &speed(st.stats.down), "88.8 MB/s", 11.5, 400);
+            let up = sized_w(sh, &speed(st.stats.up), "88.8 MB/s", 11.5, 400);
+            let arr = sh.measure("↓", 12.0, 600, None).0.ceil() + 1.0;
+            8.0 + arr + 3.0 + down + 6.0 + arr + 3.0 + up + 8.0
+        }
+        Island::Ai => {
+            let cfg = &st.cfg.ai;
+            if cfg.detail == Detail::Rings && on_bar(st).next().is_some() {
+                38.0
+            } else {
+                let mut inner = 0.0;
+                let mut any = false;
+                for (p, win) in on_bar(st) {
+                    if any {
+                        inner += 9.0;
+                    }
+                    any = true;
+                    let shown = cfg.shown(win.used / 100.0);
+                    inner += 18.0 + 5.0;
+                    if cfg.detail == Detail::Names {
+                        inner += sh.measure(&p.name, 11.5, 400, None).0.ceil() + 1.0 + 4.0;
+                    }
+                    inner += sized_w(sh, &percent(shown), "88%", 12.0, 600);
+                }
+                if !any {
+                    inner = 15.0 + 5.0 + sh.measure(tr("AI limits"), 11.5, 400, None).0.ceil() + 1.0;
+                }
+                8.0 + inner + 8.0
+            }
+        }
+        Island::Github => {
+            let today = st.github.iter().find(|d| d.0 == day).map_or(0, |d| d.2);
+            8.0 + 14.0 + 5.0 + sh.measure(&today.to_string(), 12.0, 600, None).0.ceil() + 1.0 + 6.0 + 7.0 * 8.0 + 6.0 * 2.0 + 8.0
+        }
+        Island::ScreenTime => {
+            let n = st.screen.top(day, 3).len();
+            let icons = if n > 0 { n as f32 * 18.0 + (n - 1) as f32 * 2.0 + 5.0 } else { 0.0 };
+            8.0 + icons + sh.measure(&span(st.screen.total(day)), 12.0, 600, None).0.ceil() + 1.0 + 8.0
+        }
+        Island::Wallpaper => 66.0,
+        _ => 0.0,
+    };
+    w.ceil()
+}
+
+fn draw_island_chip(ui: &mut Ui, day: Date, i: Island, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let sh = ui.p.shared();
+    let name = super::settings::island_name(i);
+    let s = ui.spot(r, name, BTN_R, Act::Toggle(What::Widget(i)));
+    s.alt = Act::Open(What::Menu(Menu::Bar));
+    s.detail = detail(st, i);
+    if i == Island::Ai && st.cfg.ai.detail == Detail::Rings && !s.detail.is_empty() {
+        s.tip = Some(s.detail.clone());
+    }
+    let mut x = r.x + 8.0;
+    match i {
+        Island::Memory => {
+            let s = &st.stats;
+            let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
+            ui.p.ring(x + 10.0, r.cy(), 9.5, 2.2, v, load_color(&c, v), c.track);
+            ui.p.icon(g::MEMORY, rect(x, r.y, 20.0, r.h), 9.0, c.dim);
+            x += 26.0;
+            let pct = percent(v);
+            let pw = sized_w(sh, &pct, "88%", 12.0, 600);
+            ui.text(&pct, rect(x, r.y, pw, r.h), 12.0, 600, c.text);
+            x += pw + 5.0;
+            let used = bytes(s.mem_used);
+            let uw = sized_w(sh, &used, &bytes(s.mem_total), 11.5, 400);
+            ui.text(&used, rect(x, r.y, uw, r.h), 11.5, 400, c.dim);
+        }
+        Island::Cpu => {
+            let v = st.stats.cpu;
+            ui.p.icon(g::CPU, rect(x, r.y, 15.0, r.h), 14.0, c.dim);
+            x += 20.0;
+            let pct = percent(v);
+            let pw = sized_w(sh, &pct, "88%", 12.0, 600);
+            ui.text(&pct, rect(x, r.y, pw, r.h), 12.0, 600, c.text);
+            x += pw + 6.0;
+            let mut h: Vec<f32> = st.cpu.iter().copied().collect();
+            while h.len() < 30 {
+                h.insert(0, 0.0);
+            }
+            ui.p.chart(rect(x, r.cy() - 8.0, 40.0, 16.0), &h[h.len() - 30..], 1.5, load_color(&c, v), true);
+        }
+        Island::Disk => {
+            let d = st.stats.disks.first().cloned().unwrap_or_default();
+            match st.cfg.bar.disk {
+                DiskShows::Free => {
+                    let v = if d.total > 0 { 1.0 - d.free as f32 / d.total as f32 } else { 0.0 };
+                    ui.p.ring(x + 10.0, r.cy(), 9.5, 2.2, v, load_color(&c, v), c.track);
+                    ui.p.icon(g::DISK, rect(x, r.y, 20.0, r.h), 9.0, c.dim);
+                    x += 26.0;
+                    let free = bytes(d.free);
+                    let fw = sh.measure(&free, 12.0, 600, None).0.ceil() + 1.0;
+                    ui.text(&free, rect(x, r.y, fw, r.h), 12.0, 600, c.text);
+                    x += fw + 4.0;
+                    let lbl = tr("free");
+                    ui.text(lbl, rect(x, r.y, sh.measure(lbl, 11.5, 400, None).0.ceil() + 1.0, r.h), 11.5, 400, c.dim);
+                }
+                DiskShows::Activity => {
+                    ui.p.ring(x + 10.0, r.cy(), 9.5, 2.2, d.busy, load_color(&c, d.busy), c.track);
+                    ui.p.icon(g::DISK, rect(x, r.y, 20.0, r.h), 9.0, c.dim);
+                    x += 26.0;
+                    let pct = percent(d.busy);
+                    ui.text(&pct, rect(x, r.y, sized_w(sh, &pct, "88%", 12.0, 600), r.h), 12.0, 600, c.text);
+                }
+            }
+        }
+        Island::Network => {
+            let arr_w = sh.measure("↓", 12.0, 600, None).0.ceil() + 1.0;
+            for (idx, (glyph, v)) in [("↓", st.stats.down), ("↑", st.stats.up)].into_iter().enumerate() {
+                ui.text(glyph, rect(x, r.y, arr_w, r.h), 12.0, 600, c.accent);
+                x += arr_w + 3.0;
+                let sp = speed(v);
+                let sw = sized_w(sh, &sp, "88.8 MB/s", 11.5, 400);
+                ui.text(&sp, rect(x, r.y, sw, r.h), 11.5, 400, c.text);
+                x += sw + if idx == 0 { 6.0 } else { 0.0 };
+            }
+        }
+        Island::Ai => {
+            let cfg = &st.cfg.ai;
+            if cfg.detail == Detail::Rings && on_bar(st).next().is_some() {
+                for (k, (_, win)) in on_bar(st).take(3).enumerate() {
+                    let v = win.used / 100.0;
+                    ui.p.ring(r.cx(), r.cy(), 10.0 - 3.3 * k as f32, 2.1, cfg.shown(v), if v > 0.8 { load_color(&c, v) } else { c.dim }, load_track(&c, v));
+                }
+                return;
+            }
+            let mut any = false;
+            for (p, win) in on_bar(st) {
+                if any {
+                    x += 9.0;
+                }
+                any = true;
+                let v = win.used / 100.0;
+                let shown = cfg.shown(v);
+                ui.p.ring(x + 9.0, r.cy(), 7.8, 2.5, shown, load_color(&c, v), load_track(&c, v));
+                x += 23.0;
+                if cfg.detail == Detail::Names {
+                    let nw = sh.measure(&p.name, 11.5, 400, None).0.ceil() + 1.0;
+                    ui.text(&p.name, rect(x, r.y, nw, r.h), 11.5, 400, c.dim);
+                    x += nw + 4.0;
+                }
+                let pct = percent(shown);
+                let pw = sized_w(sh, &pct, "88%", 12.0, 600);
+                ui.text(&pct, rect(x, r.y, pw, r.h), 12.0, 600, c.text);
+                x += pw;
+            }
+            if !any {
+                ui.p.icon(g::BOLT, rect(x, r.y, 15.0, r.h), 13.5, c.dim);
+                x += 20.0;
+                let lbl = tr("AI limits");
+                ui.text(lbl, rect(x, r.y, sh.measure(lbl, 11.5, 400, None).0.ceil() + 1.0, r.h), 11.5, 400, c.dim);
+            }
+        }
+        Island::Github => {
+            let today = st.github.iter().find(|d| d.0 == day).map_or(0, |d| d.2);
+            ui.p.icon(g::CODE, rect(x, r.y, 14.0, r.h), 13.0, c.dim);
+            x += 19.0;
+            let ts = today.to_string();
+            let tw = sh.measure(&ts, 12.0, 600, None).0.ceil() + 1.0;
+            ui.text(&ts, rect(x, r.y, tw, r.h), 12.0, 600, c.text);
+            x += tw + 6.0;
+            for k in (0..7).rev() {
+                let level = st.github.iter().find(|d| d.0 == day.add(-k)).map_or(0, |d| d.1);
+                ui.p.fill(rect(x, r.cy() - 4.0, 8.0, 8.0), 2.5, level_color(&c, level));
+                x += 10.0;
+            }
+        }
+        Island::ScreenTime => {
+            for (id, _) in st.screen.top(day, 3) {
+                ui.picture(&IconRef::App(id), rect(x, r.cy() - 9.0, 18.0, 18.0));
+                x += 20.0;
+            }
+            if !st.screen.top(day, 1).is_empty() {
+                x += 3.0;
+            }
+            let total = span(st.screen.total(day));
+            ui.text(&total, rect(x, r.y, sh.measure(&total, 12.0, 600, None).0.ceil() + 1.0, r.h), 12.0, 600, c.text);
+        }
+        Island::Wallpaper => {
+            let pr = rect(r.x + 5.0, r.cy() - 14.0, 56.0, 28.0);
+            match &st.wallpaper {
+                Some(b) => ui.p.image(b, pr, 5.0, 1.0),
+                None => ui.p.fill(pr, 5.0, c.track),
+            }
+        }
+        _ => {}
+    }
+}
+
+fn status_chip_width(st: &State, sh: &Shared, room: f32) -> f32 {
+    match st.pill() {
+        Pill::Idle | Pill::Next(..) | Pill::Agents => 0.0,
+        Pill::Volume => {
+            let v = if st.sound.muted { 0.0 } else { st.sound.volume };
+            let pct = percent(v);
+            let pw = sh.measure(&pct, 12.0, 600, None).0.max(sh.measure("100%", 12.0, 600, None).0).ceil();
+            let bar_w = (room - 50.0 - pw).clamp(36.0, 96.0);
+            let w = 10.0 + 18.0 + 8.0 + bar_w + 8.0 + pw + 10.0;
+            if w <= room { w } else { 0.0 }
+        }
+        Pill::Code => {
+            let Some(k) = &st.code else { return 0.0 };
+            let tw = sh.measure(&spaced(&k.digits), 13.0, 600, None).0.ceil();
+            let w = 10.0 + 16.0 + 6.0 + tw + 8.0 + 16.0 + 10.0;
+            if w <= room { w } else { 0.0 }
+        }
+        Pill::Timer => {
+            let Some(t) = &st.timer else { return 0.0 };
+            let left = t.left().as_secs_f32();
+            let tw = sh.measure(&countdown(left.ceil() as i64), 12.5, 600, None).0.max(sh.measure(&countdown(t.total), 12.5, 600, None).0).ceil() + 2.0;
+            let w = 8.0 + 22.0 + 6.0 + tw + 6.0 + 26.0 + 4.0;
+            if w <= room { w } else { 0.0 }
+        }
+        Pill::Media => {
+            let Some(t) = &st.track else { return 0.0 };
+            let tw = sh.measure(&t.title, 12.0, 600, None).0.ceil().clamp(40.0, 150.0);
+            let w = (6.0 + 26.0 + 8.0 + tw + 10.0 + 22.0 + 10.0).min(room);
+            if w >= 120.0 { w } else { 0.0 }
+        }
+        Pill::Toast => {
+            let Some(Toast { note: n, .. }) = &st.toast else { return 0.0 };
+            let label = if n.title.is_empty() { &n.app } else { &n.title };
+            let tw = sh.measure(label, 12.0, 600, None).0.ceil().clamp(60.0, 200.0);
+            let w = (8.0 + 22.0 + 8.0 + tw + 8.0 + 24.0 + 6.0).min(room);
+            if w >= 120.0 { w } else { 0.0 }
+        }
+        Pill::Shot => {
+            let Some(_) = st.shot else { return 0.0 };
+            let tw = sh.measure(tr("Screenshot"), 12.0, 600, None).0.ceil();
+            let w = 8.0 + 26.0 + 8.0 + tw + 12.0;
+            if w <= room { w } else { 0.0 }
+        }
     }
 }
 
@@ -361,7 +673,7 @@ fn draw_status_chip(ui: &mut Ui, right_x: f32, room: f32) {
             let v = if st.sound.muted { 0.0 } else { st.sound.volume };
             let pct = percent(v);
             let pw = sh.measure(&pct, 12.0, 600, None).0.max(sh.measure("100%", 12.0, 600, None).0).ceil();
-            let bar_w = (room - 50.0 - pw).clamp(48.0, 96.0);
+            let bar_w = (room - 50.0 - pw).clamp(36.0, 96.0);
             let w = 10.0 + 18.0 + 8.0 + bar_w + 8.0 + pw + 10.0;
             if w > room {
                 return;
@@ -527,5 +839,22 @@ mod tests {
         // After explicit customisation (even removing all pins), stay with Smooth's list.
         st.cfg.bar.tray_pins_custom = true;
         assert!(st.active_tray_pins().is_empty());
+    }
+
+    #[test]
+    fn taskbar_lists_enabled_extra_islands_in_order() {
+        let mut st = state_with_tray(0, &[]);
+        st.cfg.bar.order = vec![
+            Island::Status,
+            Island::Pill,
+            Island::Apps,
+            Island::Memory,
+            Island::Cpu,
+            Island::Keyboard,
+            Island::Disk,
+            Island::Network,
+        ];
+        let got: Vec<Island> = extra_islands(&st).collect();
+        assert_eq!(got, vec![Island::Memory, Island::Cpu, Island::Disk, Island::Network]);
     }
 }
