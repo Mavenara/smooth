@@ -3,7 +3,7 @@ use crate::state::{Pill, State, What};
 use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{AtRest, Bar, Corner, Edge, Island, Zone};
+use smooth_core::config::{AtRest, Backing, Bar, Corner, Edge, Island, Zone};
 use smooth_core::layout::{fit_apps, grow, make_room, rows, Item, Placed, Seat};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
@@ -11,9 +11,15 @@ use std::cmp::Ordering;
 pub const GAP: f32 = 8.0;
 /// How far panels stay from the edges of the screen at least.
 const MARGIN: f32 = 8.0;
+/// Height of the full-width bar strip, matching the Windows 11 taskbar (`taskbar::H` in 0.6.1).
+pub const BAR_H: f32 = 48.0;
 /// How deep the strip is that is kept free for the bar.
 pub fn strip(st: &State) -> f32 {
-    st.cfg.bar.distance + bar::PILL_H + 4.0
+    if st.cfg.bar.backing == Backing::Always {
+        BAR_H
+    } else {
+        st.cfg.bar.distance + bar::PILL_H + 4.0
+    }
 }
 
 /// Are there apps the bar of a screen has no room for?
@@ -23,7 +29,11 @@ pub fn more_apps(st: &State, sh: &Shared, mut ctx: Ctx) -> bool {
 }
 /// How far the islands move towards the edge to lie in the middle of the strip, when that is one piece of glass.
 pub fn sink(st: &State) -> f32 {
-    ((st.cfg.bar.distance - 4.0) / 2.0).round()
+    if st.cfg.bar.backing == Backing::Always {
+        st.cfg.bar.distance - (BAR_H - bar::PILL_H) / 2.0
+    } else {
+        ((st.cfg.bar.distance - 4.0) / 2.0).round()
+    }
 }
 
 /// Whether the islands go from right to left, as the taskbar of Windows does in such a language. An upright bar stays on the
@@ -59,7 +69,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let (n, titles) = (st.tasks_on(ctx.monitor).len(), bar::titles(st, *ctx).1);
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + always, width - margin * 2.0 - others - titles);
+        let (least, room) = (bar::APPS_PAD * 2.0 + always, width - margin * 2.0 - others - titles);
         ctx.apps = fit_apps(n, bar::SLOT, least, room);
         if ctx.apps >= n.min(4) && room >= least {
             break;
@@ -133,7 +143,8 @@ fn lay_pill(st: &State, sh: &Shared, ctx: Ctx, all: &mut Vec<(Island, Rect)>) {
 /// How far from the edge a floating panel starts. Keeps the whole row clear, even when a notification makes the pill taller.
 fn inset(st: &State, monitor: isize) -> f32 {
     let pill = if st.cfg.bar.edge.upright() { bar::PILL_H } else { bar::pill_height(st, monitor) };
-    st.cfg.bar.distance + pill + if st.cfg.bar.magnify { 16.0 } else { 10.0 }
+    let off = if st.cfg.bar.backing == Backing::Always { (BAR_H - bar::PILL_H) / 2.0 } else { st.cfg.bar.distance };
+    off + pill + if st.cfg.bar.magnify { 16.0 } else { 10.0 }
 }
 /// How tall a panel of an island can be.
 pub fn room(st: &State, ctx: Ctx) -> f32 {
@@ -214,7 +225,8 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
     let (from, (len, deep)) = (edge.seat(screen, from), edge.turn(s));
-    let off = from.far().max(st.cfg.bar.distance + bar::PILL_H - 3.0) + gap;
+    let base = if st.cfg.bar.backing == Backing::Always { BAR_H - 4.0 } else { st.cfg.bar.distance + bar::PILL_H - 3.0 };
+    let off = from.far().max(base) + gap;
     within(ctx, edge.place(screen, Seat { at: from.middle() - len / 2.0, len, off, deep }))
 }
 /// A menu at a point: beside the pointer, where one reads on, or next to the bar, never off the screen.
@@ -589,7 +601,7 @@ mod tests {
             (all.iter().find(|i| i.0 == Island::Apps).unwrap().1.w, ctx.apps)
         };
         assert_eq!((wide(3, true).0 - wide(3, false).0, wide(3, true).1), (390.0, 3));
-        assert!(wide(9, true).0 > wide(9, false).0 + 300.0, "narrower ones");
+        assert!(wide(8, true).0 > wide(8, false).0 + 300.0, "narrower ones");
         assert_eq!(wide(16, true), wide(16, false), "too many to read any");
     }
     #[test]

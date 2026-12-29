@@ -558,6 +558,8 @@ pub struct Found {
     pub orca: Option<usize>,
     /// The Claude app writes its limits down here.
     pub claude: bool,
+    /// The Antigravity CLI (`agy`) is available on this PC.
+    pub antigravity: bool,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
     /// GitHub Copilot has been used on this PC, and OpenCode.
@@ -631,11 +633,13 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
     let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
     t3.retain(|p| p.seen > newest - 86400);
     let orca = orca_file().map(|f| if cfg.orca { orca(f) } else { vec![] });
+    let agy = find_agy();
     let mut found = Found {
         codex_since,
         t3: files.map(|_| t3.len()),
         orca: orca.as_ref().map(Vec::len),
         claude,
+        antigravity: agy.is_some(),
         own: vec![],
         copilot: os::copilot::root().is_some(),
         opencode: os::opencode::database().is_some(),
@@ -643,6 +647,9 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
     };
     all.extend(t3);
     all.extend(orca.into_iter().flatten());
+    if cfg.antigravity {
+        all.extend(agy.as_deref().map(antigravity).into_iter().flatten());
+    }
     for s in &cfg.sources {
         let own = match s.starts_with("https://") {
             true => usage::own(&fetched(s), s, os::util::now()),
@@ -653,6 +660,84 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
     }
     // A slow custom source may have kept this worker alive across an account switch.
     (since() == codex_since).then(|| (usage::in_order(usage::merge(all)), found))
+}
+/// Look for the official Antigravity CLI (`agy`) on `PATH` and in standard user dirs.
+fn find_agy() -> Option<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    if let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
+        dirs.push(home.join(".local").join("bin"));
+        dirs.push(home.join(".gemini").join("antigravity").join("bin"));
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+        dirs.push(local.join("agy").join("bin"));
+        dirs.push(local.join("Microsoft").join("WinGet").join("Links"));
+        dirs.push(local.join("Programs").join("Antigravity").join("bin"));
+        if let Ok(pkgs) = std::fs::read_dir(local.join("Microsoft").join("WinGet").join("Packages")) {
+            for e in pkgs.flatten() {
+                if e.file_name().to_string_lossy().starts_with("Google.AntigravityCLI_") {
+                    dirs.push(e.path());
+                }
+            }
+        }
+    }
+    for d in dirs {
+        for name in ["agy.exe", "agy.cmd", "agy"] {
+            let p = d.join(name);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+/// Runs `agy usage --json` at most every five minutes, without a console window.
+fn antigravity(bin: &Path) -> Vec<Plan> {
+    use std::io::Read;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+    static KEPT: Mutex<Option<(Instant, Vec<Plan>)>> = Mutex::new(None);
+    if let Some((at, plans)) = KEPT.lock().unwrap().as_ref() {
+        if at.elapsed().as_secs() < 290 {
+            return plans.clone();
+        }
+    }
+    let Ok(mut child) = Command::new(bin)
+        .args(["usage", "--json"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .spawn()
+    else {
+        return vec![];
+    };
+    let Some(mut stdout) = child.stdout.take() else { return vec![] };
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let mut buf = String::new();
+        let _ = stdout.read_to_string(&mut buf);
+        let _ = tx.send(buf);
+    });
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let ok = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st.success(),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+        }
+    };
+    let plans = ok
+        .then(|| rx.recv_timeout(Duration::from_secs(2)).ok())
+        .flatten()
+        .map(|s| usage::own(&s, "agy", os::util::now()))
+        .unwrap_or_default();
+    *KEPT.lock().unwrap() = Some((Instant::now(), plans.clone()));
+    plans
 }
 /// Tells when a file with limits of one's own changes, for as long as the answer is kept. Others may be written all the time next to it.
 pub fn watch_source(link: &Link, path: &str) -> Option<os::files::Watch> {

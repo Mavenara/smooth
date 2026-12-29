@@ -1058,6 +1058,8 @@ pub struct Ai {
     /// Read what the Claude app and Claude Code tell.
     pub claude: bool,
     pub codex: bool,
+    /// Run `agy usage --json` to read Antigravity limits.
+    pub antigravity: bool,
     /// Ask Claude Code itself, which starts it for a moment. The same for Codex.
     pub ask_claude: bool,
     pub ask_codex: bool,
@@ -1176,7 +1178,7 @@ impl Default for Bar {
             hidden_apps: vec![],
             always_show: vec![],
             icons: BTreeMap::new(),
-            start_button: StartButton::Smooth,
+            start_button: StartButton::Squares,
             profiles: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
@@ -1314,6 +1316,7 @@ impl Default for Ai {
             t3: true,
             claude: true,
             codex: true,
+            antigravity: true,
             ask_claude: false,
             ask_codex: false,
             orca: false,
