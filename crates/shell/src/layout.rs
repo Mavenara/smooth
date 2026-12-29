@@ -137,6 +137,12 @@ pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
 }
+pub fn middle_at(ctx: Ctx, s: (f32, f32), offset: (f32, f32)) -> Rect {
+    let base = middle(ctx, s);
+    let x = (base.x + offset.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)).round();
+    let y = (base.y + offset.1).clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)).round();
+    rect(x, y, s.0, s.1)
+}
 
 #[cfg(test)]
 mod tests {
@@ -279,5 +285,10 @@ mod tests {
             let r = at(&st, ctx, x, 767.0, (200.0, 300.0));
             assert!(r.x >= MARGIN && r.right() <= ctx.w - MARGIN && r.bottom() <= ctx.h);
         }
+        assert_eq!(middle_at(ctx, (880.0, 620.0), (0.0, 0.0)), middle(ctx, (880.0, 620.0)));
+        let r = middle_at(ctx, (880.0, 620.0), (-5000.0, 5000.0));
+        assert_eq!((r.x, r.bottom()), (MARGIN, ctx.h - MARGIN));
+        let r = middle_at(ctx, (880.0, 620.0), (5000.0, -5000.0));
+        assert_eq!((r.right(), r.y), (ctx.w - MARGIN, MARGIN));
     }
 }

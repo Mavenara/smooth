@@ -43,6 +43,8 @@ pub enum Grab {
     TaskbarModule(Island, f32),
     /// A window hanging on the pointer by its picture.
     Window,
+    /// The Settings sheet being dragged (grab offset from its top-left corner).
+    Sheet(f32, f32),
 }
 
 /// Pointer travel that turns a click into a drag.
@@ -193,6 +195,18 @@ impl App {
             }
             Grab::TaskbarModule(..) => self.drag_taskbar_module(n, x),
             Grab::Window => {}
+            Grab::Sheet(ox, oy) => {
+                let (ox, oy) = (*ox, *oy);
+                let Some(size) = self.screens[n].surface(Slot::Sheet).map(|s| (s.rect.w, s.rect.h)) else { return };
+                let ctx = self.screens[n].ctx;
+                let base = crate::layout::middle(ctx, size);
+                let target = crate::layout::middle_at(ctx, size, (x - ox - base.x, y - oy - base.y));
+                let offset = (target.x - base.x, target.y - base.y);
+                if self.shown.sheet_offset != offset {
+                    self.shown.sheet_offset = offset;
+                    let _ = self.screens[n].refresh(&self.st, self.motion, &self.shown, 0);
+                }
+            }
         }
     }
 
@@ -374,6 +388,13 @@ impl App {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
+            } else if slot == Slot::Sheet && button == Button::Left && matches!(self.panel(), Some(What::Settings(_))) {
+                self.set_field(self.home_field());
+                if let Some(r) = self.screens[n].surface(Slot::Sheet).map(|s| s.rect) {
+                    self.grab = Grab::Sheet(x - r.x, y - r.y);
+                    self.shown.sheet_drag = true;
+                    win::capture(Some(h));
+                }
             } else {
                 self.set_field(self.home_field());
             }
@@ -499,6 +520,9 @@ impl App {
                 self.st.held_mod = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::Sheet(..) => {
+                self.shown.sheet_drag = false;
+            }
             Grab::Window => self.drop_window(),
             _ => {}
         }
@@ -530,6 +554,9 @@ impl App {
             Grab::TaskbarModule(..) => {
                 self.st.held_mod = None;
                 self.dirty |= topic::VIEW;
+            }
+            Grab::Sheet(..) => {
+                self.shown.sheet_drag = false;
             }
             Grab::Window => {
                 self.shown.cargo = None;
